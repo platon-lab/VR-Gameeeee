@@ -1,1 +1,108 @@
+name: Build Quest APK
 
+on:
+  push:
+  workflow_dispatch:
+
+env:
+  GODOT_RELEASE: "4.3-stable"
+  GODOT_TEMPLATE_DIR: "4.3.stable"
+
+jobs:
+  build:
+    name: Build debug APK for Meta Quest 3
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK components
+        run: |
+          yes | sdkmanager --licenses > /dev/null
+          sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+
+      - name: Cache Godot engine and export templates
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/godot-bin
+            ~/.local/share/godot/export_templates
+          key: godot-${{ env.GODOT_RELEASE }}-v1
+
+      - name: Download Godot and export templates
+        run: |
+          set -e
+          if [ ! -f "$HOME/godot-bin/godot" ]; then
+            mkdir -p "$HOME/godot-bin"
+            wget -q "https://github.com/godotengine/godot/releases/download/${GODOT_RELEASE}/Godot_v${GODOT_RELEASE}_linux.x86_64.zip" -O /tmp/godot.zip
+            unzip -q /tmp/godot.zip -d /tmp/godot
+            mv "/tmp/godot/Godot_v${GODOT_RELEASE}_linux.x86_64" "$HOME/godot-bin/godot"
+            chmod +x "$HOME/godot-bin/godot"
+          fi
+          if [ ! -d "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}" ]; then
+            wget -q "https://github.com/godotengine/godot/releases/download/${GODOT_RELEASE}/Godot_v${GODOT_RELEASE}_export_templates.tpz" -O /tmp/templates.tpz
+            mkdir -p /tmp/tpz
+            unzip -q /tmp/templates.tpz -d /tmp/tpz
+            mkdir -p "$HOME/.local/share/godot/export_templates"
+            mv /tmp/tpz/templates "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}"
+          fi
+          "$HOME/godot-bin/godot" --version
+
+      - name: Create debug keystore
+        run: |
+          set -e
+          mkdir -p "$HOME/.android"
+          keytool -genkeypair -v \
+            -keystore "$HOME/.android/debug.keystore" \
+            -storepass android -alias androiddebugkey -keypass android \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US"
+          echo "GODOT_ANDROID_KEYSTORE_DEBUG_PATH=$HOME/.android/debug.keystore" >> "$GITHUB_ENV"
+          echo "GODOT_ANDROID_KEYSTORE_DEBUG_USER=androiddebugkey" >> "$GITHUB_ENV"
+          echo "GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD=android" >> "$GITHUB_ENV"
+
+      - name: Point Godot to Android SDK and JDK
+        run: |
+          set -e
+          mkdir -p "$HOME/.config/godot"
+          cat > "$HOME/.config/godot/editor_settings-4.3.tres" <<EOF
+          [gd_resource type="EditorSettings" format=3]
+
+          [resource]
+          export/android/android_sdk_path = "$ANDROID_HOME"
+          export/android/java_sdk_path = "$JAVA_HOME"
+          EOF
+          cat "$HOME/.config/godot/editor_settings-4.3.tres"
+
+      - name: Install Android build template and import assets
+        run: |
+          set -e
+          "$HOME/godot-bin/godot" --headless --path . --install-android-build-template
+          "$HOME/godot-bin/godot" --headless --path . --import
+
+      - name: Export debug APK
+        run: |
+          set -e
+          mkdir -p build
+          "$HOME/godot-bin/godot" --headless --path . --export-debug "Android" build/DogQuest.apk
+          test -f build/DogQuest.apk
+          ls -lh build
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: DogQuest-APK
+          path: build/DogQuest.apk
+          retention-days: 14
+          
