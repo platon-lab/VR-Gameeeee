@@ -87,17 +87,22 @@ jobs:
           EOF
           cat "$HOME/.config/godot/editor_settings-4.3.tres"
 
-      - name: Install Android build template and import assets
+      - name: Import assets
+        timeout-minutes: 15
         run: |
           set -e
-          "$HOME/godot-bin/godot" --headless --path . --install-android-build-template
-          "$HOME/godot-bin/godot" --headless --path . --import
+          # --import сам завершается после импорта ресурсов (без него GLB не загрузится)
+          timeout 900 "$HOME/godot-bin/godot" --headless --path . --import
 
-      - name: Export debug APK
+      - name: Install Android build template and export debug APK
+        timeout-minutes: 30
         run: |
           set -e
           mkdir -p build
-          "$HOME/godot-bin/godot" --headless --path . --export-debug "Android" build/DogQuest.apk
+          # --install-android-build-template работает ТОЛЬКО вместе с --export-debug.
+          # Отдельно он запускает редактор и висит навсегда.
+          timeout 1500 "$HOME/godot-bin/godot" --headless --path . \
+            --install-android-build-template --export-debug "Android" build/DogQuest.apk
           test -f build/DogQuest.apk
           ls -lh build
 
