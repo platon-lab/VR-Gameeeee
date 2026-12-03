@@ -24,6 +24,16 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      - name: Cache Gradle dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-quest-godot-4.3-v1
+          restore-keys: |
+            gradle-quest-
+
       - name: Install Android SDK components
         run: |
           # Android SDK уже установлен на раннере ubuntu-22.04 (setup-android здесь ломается)
@@ -94,15 +104,42 @@ jobs:
           # --import сам завершается после импорта ресурсов (без него GLB не загрузится)
           timeout 900 "$HOME/godot-bin/godot" --headless --path . --import
 
-      - name: Install Android build template and export debug APK
+      - name: Unpack Android build template and add Quest VR manifest entries
+        run: |
+          set -e
+          # Распаковываем шаблон сами (флаг --install-android-build-template висит
+          # без экспорта, поэтому не используем его). Патчим манифест, чтобы Quest
+          # запускал приложение как VR, а не как плоское окно.
+          TEMPLATE_ZIP="$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}/android_source.zip"
+          test -f "$TEMPLATE_ZIP"
+          rm -rf android && mkdir -p android/build
+          unzip -q "$TEMPLATE_ZIP" -d android/build
+          echo "${GODOT_TEMPLATE_DIR}" > android/.build_version
+          python3 - <<'PY'
+          import re
+          p = "android/build/AndroidManifest.xml"
+          s = open(p, encoding="utf-8").read()
+          cats = ('                <category android:name="org.khronos.openxr.intent.category.IMMERSIVE_HMD" />\n'
+                  '                <category android:name="com.oculus.intent.category.VR" />\n')
+          if "com.oculus.intent.category.VR" not in s:
+              s, n = re.subn(r'(<category android:name="android.intent.category.LAUNCHER" />\n)', r'\1' + cats, s, count=1)
+              assert n == 1, "LAUNCHER category not found"
+          if "android.hardware.vr.headtracking" not in s:
+              s, n = re.subn(r'(<uses-feature\n)', '    <uses-feature android:name="android.hardware.vr.headtracking" android:required="false" />\n\\1', s, count=1)
+              assert n == 1, "uses-feature not found"
+          open(p, "w", encoding="utf-8").write(s)
+          print("manifest patched")
+          PY
+          grep -q "org.khronos.openxr.intent.category.IMMERSIVE_HMD" android/build/AndroidManifest.xml
+          grep -q "com.oculus.intent.category.VR" android/build/AndroidManifest.xml
+          echo "Manifest VR categories OK"
+
+      - name: Export debug APK
         timeout-minutes: 30
         run: |
           set -e
           mkdir -p build
-          # --install-android-build-template работает ТОЛЬКО вместе с --export-debug.
-          # Отдельно он запускает редактор и висит навсегда.
-          timeout 1500 "$HOME/godot-bin/godot" --headless --path . \
-            --install-android-build-template --export-debug "Android" build/DogQuest.apk
+          timeout 1500 "$HOME/godot-bin/godot" --headless --path . --export-debug "Android" build/DogQuest.apk
           test -f build/DogQuest.apk
           ls -lh build
 
@@ -112,4 +149,3 @@ jobs:
           name: DogQuest-APK
           path: build/DogQuest.apk
           retention-days: 14
-          
